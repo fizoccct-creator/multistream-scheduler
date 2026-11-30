@@ -68,6 +68,14 @@ Then set up notifications and connect your platforms (sections 2–5). Settings 
 
 ---
 
+### Updates
+From version 1.2.0 on, the desktop app updates itself from this repo's Releases page. It checks every few hours, downloads new versions in the background, then asks **Restart now** or **Later** (Later installs it the next time you quit). It never restarts while a stream is live or within 20 minutes of a scheduled one. To check by hand, use **Check for updates…** in the menu bar (Mac) or tray (Windows) icon.
+
+- **Mac:** the app must be in **Applications** (not running from the installer window) so it can replace itself.
+- **Versions before 1.2.0** can't update themselves: install 1.2.0 once by hand.
+- **To ship an update:** bump `"version"` in `package.json`, commit, then push a matching tag (e.g. `git tag v1.2.1 && git push origin v1.2.1`). GitHub builds and publishes it, and installed apps pick it up.
+- **Cloud server:** not affected. Update it with `sudo bash deploy/update.sh`.
+
 ## Option B: Cloud server (your computer can be off)
 
 You need three things: a server, a web address, and this code on the server.

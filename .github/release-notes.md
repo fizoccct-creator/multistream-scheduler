@@ -20,3 +20,6 @@ FFmpeg is included, so you don't need to install anything else.
    `xattr -cr "/Applications/Multistream Scheduler.app"`
 
 Full instructions are in the README.
+
+## Updates
+From version 1.2.0 on, the app updates itself. It checks this page every few hours, downloads new versions in the background, and asks to restart. It never restarts while a stream is live or within 20 minutes of one. You can also use **Check for updates…** in the menu bar (Mac) or system tray (Windows) icon. The `.blockmap` and `latest.yml` files here are what the Windows updater reads; you don't need to download them.

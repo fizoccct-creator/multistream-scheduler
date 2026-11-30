@@ -1,8 +1,10 @@
 // Desktop app wrapper: runs the scheduler in the background, with a window and a menu bar / tray icon.
 import { app, BrowserWindow, Tray, Menu, Notification, shell, dialog, powerSaveBlocker, nativeImage, nativeTheme } from 'electron';
 import path from 'node:path';
+import fs from 'node:fs';
 import { createRequire } from 'node:module';
 import { stopAll } from '../lib/streamer.js'; // has no setup side effects, safe to load early
+import * as updater from './updater.js';
 
 const PORT = 3030; // fixed, because the YouTube redirect URI uses it
 const BASE = `http://localhost:${PORT}`;
@@ -45,7 +47,10 @@ function setup() {
       confirmQuit();
     }
   });
-  app.on('will-quit', () => stopAll()); // never leave FFmpeg streaming after the app closes
+  app.on('will-quit', () => {
+    stopAll(); // never leave FFmpeg streaming after the app closes
+    updater.onQuit(); // a downloaded Mac update is installed after quitting
+  });
 
   app.whenReady().then(async () => {
     const notifyModule = await import('../lib/notify.js');
@@ -78,6 +83,16 @@ function setup() {
     powerSaveBlocker.start('prevent-app-suspension');
     createTray();
     if (!startHidden) createWindow();
+
+    updater.initUpdater({
+      isBusy: () => updater.streamsBusy(store.listJobs()),
+      beforeRestart: () => { quitting = true; },
+      onChange: () => refreshTrayMenu(),
+    });
+    const versionFile = path.join(userData, 'last-version');
+    let lastVersion = null;
+    try { lastVersion = fs.readFileSync(versionFile, 'utf8').trim(); } catch { /* first run */ }
+    updater.announceIfUpdated(lastVersion, (v) => fs.writeFileSync(versionFile, v));
   });
 }
 
@@ -139,7 +154,21 @@ function createTray() {
   if (isMac) icon.setTemplateImage(true);
   tray = new Tray(icon);
   tray.setToolTip('Multistream Scheduler');
-  const buildMenu = () => Menu.buildFromTemplate([
+  refreshTrayMenu();
+  tray.on('click', () => { if (!isMac) showWindow(); });
+}
+
+function updateMenuItem() {
+  const s = updater.getStatus();
+  if (s.state === 'ready') return { label: `Restart to install version ${s.version}`, click: () => updater.installNow() };
+  if (s.state === 'downloading') return { label: `Downloading version ${s.version}…`, enabled: false };
+  if (s.state === 'checking') return { label: 'Checking for updates…', enabled: false };
+  return { label: 'Check for updates…', click: () => updater.check(true) };
+}
+
+function refreshTrayMenu() {
+  if (!tray) return;
+  tray.setContextMenu(Menu.buildFromTemplate([
     { label: 'Open Multistream Scheduler', click: () => showWindow() },
     { label: 'Open videos folder', click: () => shell.openPath(process.env.MS_VIDEOS_DIR) },
     { type: 'separator' },
@@ -150,10 +179,11 @@ function createTray() {
       click: (item) => app.setLoginItemSettings({ openAtLogin: item.checked, openAsHidden: true, args: ['--hidden'] }),
     },
     { type: 'separator' },
+    updateMenuItem(),
+    { label: `Version ${app.getVersion()}`, enabled: false },
+    { type: 'separator' },
     { label: 'Quit', click: () => confirmQuit() },
-  ]);
-  tray.setContextMenu(buildMenu());
-  tray.on('click', () => { if (!isMac) showWindow(); });
+  ]));
 }
 
 async function confirmQuit() {
