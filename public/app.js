@@ -97,7 +97,7 @@ function relative(iso) {
   if (m < 1) text = 'less than a minute';
   else if (m < 60) text = `${m} min`;
   else if (m < 60 * 24) text = `${Math.floor(m / 60)} h ${m % 60} min`;
-  else text = `${Math.round(m / 1440)} days`;
+  else { const d = Math.round(m / 1440); text = `${d} day${d === 1 ? "" : "s"}`; }
   return diff >= 0 ? `in ${text}` : `${text} ago`;
 }
 function fmtSize(bytes) {
@@ -360,11 +360,16 @@ function jobCard(job) {
   if (!['live', 'starting', 'scheduled'].includes(job.status)) actions.push(`<button class="btn small ghost" data-action="delete" data-id="${job.id}">Delete</button>`);
   const logOpen = openLogs.has(job.id);
   const profile = profileById(job.profileId);
-  return `<article class="card job" id="job-${job.id}" style="--c:${esc(profile.color)}">
+  const start = new Date(job.startAt);
+  return `<article class="job is-${esc(job.status)}" id="job-${job.id}" style="--c:${esc(profile.color)}">
     <div class="job-head">
-      <div>
-        <div class="job-title-row">${profileTag(profile)}<p class="job-title">${esc(job.title)}</p></div>
-        <div class="job-meta"><strong>${formatWhen(job.startAt)}</strong> · ${relative(job.startAt)} · ${esc(job.video)}${job.durationSec ? ` (${fmtDuration(job.durationSec)})` : ''}${job.source === 'obs' ? ` · via OBS scene “${esc(job.obsScene)}”` : ''}</div>
+      <div class="job-when">
+        <span class="job-time">${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+        <span class="job-day">${start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</span>
+      </div>
+      <div class="job-main">
+        <p class="job-title">${esc(job.title)}</p>
+        <div class="job-meta">${profileTag(profile)}<span>${relative(job.startAt)}</span><span class="job-file" title="${esc(job.video)}">${esc(job.video)}${job.durationSec ? ` · ${fmtDuration(job.durationSec)}` : ''}</span>${job.source === 'obs' ? `<span>OBS: ${esc(job.obsScene)}</span>` : ''}</div>
       </div>
       <span class="pill ${cls}">${label}</span>
     </div>
@@ -748,3 +753,11 @@ async function refresh(forceJobs = false, refillSettings = false) {
   route();
   setInterval(() => refresh(), 3000);
 })();
+
+/* ---------- header clock ---------- */
+function tickClock() {
+  const el = $('#clock');
+  if (el) el.textContent = new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit', second: '2-digit' });
+}
+tickClock();
+setInterval(tickClock, 1000);
