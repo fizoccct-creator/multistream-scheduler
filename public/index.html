@@ -59,6 +59,23 @@
             </div>
           </div>
 
+          <div class="field">
+            <span class="label">Thumbnail <span class="muted">optional</span></span>
+            <div class="thumb-pick">
+              <div class="thumb-frame"><img id="thumb-preview" alt="" hidden></div>
+              <div class="thumb-side">
+                <div class="actions">
+                  <label class="btn secondary small">
+                    <span id="thumb-choose-label">Choose image</span>
+                    <input type="file" id="thumb-input" accept="image/jpeg,image/png" hidden>
+                  </label>
+                  <button type="button" class="link quiet" id="thumb-clear" hidden>Remove</button>
+                </div>
+                <p class="hint" id="thumb-hint">JPG or PNG under 2 MB, ideally 1280×720. Used on YouTube. Without one, the preview shows a frame from the video.</p>
+              </div>
+            </div>
+          </div>
+
           <fieldset class="field" id="source-field" hidden>
             <legend class="label">Send with</legend>
             <div class="seg" role="radiogroup">

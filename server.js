@@ -9,16 +9,16 @@ import { pipeline } from 'node:stream/promises';
 import { openFolder, notify } from './lib/notify.js';
 import { authEnabled, isSignedIn, login, logout } from './lib/auth.js';
 import {
-  ROOT, VIDEOS_DIR, getConfig, updateConfig, listJobs, getJob, addJob, updateJob, removeJob, newId,
+  ROOT, VIDEOS_DIR, THUMBS_DIR, FRAMES_DIR, getConfig, updateConfig, listJobs, getJob, addJob, updateJob, removeJob, newId,
   listProfiles, getProfile, profileFor, updateProfile, addProfile, removeProfile,
 } from './lib/store.js';
 import * as youtube from './lib/youtube.js';
 import * as facebook from './lib/facebook.js';
 import * as obs from './lib/obs.js';
-import { probe, getProgress, stopAll } from './lib/streamer.js';
+import { probe, getProgress, stopAll, grabFrame } from './lib/streamer.js';
 import {
   startScheduler, prepareYouTube, startJob, stopJob, cancelJob, readLog, logFileFor, log,
-  PLATFORMS, MANUAL_PLATFORMS, keyFor, findOverlap,
+  PLATFORMS, MANUAL_PLATFORMS, keyFor, findOverlap, applyThumbnail, thumbnailFile,
 } from './lib/scheduler.js';
 
 const PORT = Number(process.env.PORT) || 3030;
@@ -150,6 +150,57 @@ async function handleUpload(req, res) {
     throw new HttpError(400, err.message || 'Upload failed.');
   }
   send(res, 201, { name });
+}
+
+// ---- Thumbnails ----
+const THUMB_MAX = 2 * 1024 * 1024; // YouTube's limit
+function sendImage(res, file, mime) {
+  fs.readFile(file, (err, data) => {
+    if (err) {
+      res.writeHead(404);
+      return res.end();
+    }
+    res.writeHead(200, { 'content-type': mime, 'cache-control': 'private, max-age=3600' });
+    res.end(data);
+  });
+}
+
+async function saveThumbnail(req, res, job) {
+  if (!['scheduled', 'missed'].includes(job.status)) throw new HttpError(409, 'The thumbnail can only be changed before the stream starts.');
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of req) {
+    size += chunk.length;
+    if (size > THUMB_MAX) throw new HttpError(413, 'The thumbnail must be under 2 MB (a YouTube limit).');
+    chunks.push(chunk);
+  }
+  const data = Buffer.concat(chunks);
+  const isJpg = data[0] === 0xff && data[1] === 0xd8 && data[2] === 0xff;
+  const isPng = data.subarray(0, 4).toString('hex') === '89504e47';
+  if (!isJpg && !isPng) throw new HttpError(400, 'Use a JPG or PNG image.');
+  const old = thumbnailFile(job);
+  if (old) fs.rmSync(old, { force: true });
+  const thumbnail = { ext: isJpg ? '.jpg' : '.png', mime: isJpg ? 'image/jpeg' : 'image/png', updatedAt: Date.now() };
+  fs.writeFileSync(path.join(THUMBS_DIR, `${job.id}${thumbnail.ext}`), data);
+  updateJob(job.id, { thumbnail });
+  if (job.platforms.youtube) {
+    if (getJob(job.id).youtube?.broadcastId) await applyThumbnail(job.id);
+    else log(job.id, 'Thumbnail saved. It is sent to YouTube when the broadcast is created.');
+  }
+  return send(res, 200, { ok: true, thumbnail: getJob(job.id).thumbnail });
+}
+
+// A frame from the video, used as the preview when no thumbnail was uploaded.
+async function videoFrame(res, name) {
+  const file = path.join(VIDEOS_DIR, name);
+  if (!fs.existsSync(file)) throw new HttpError(404, 'Video not found.');
+  const st = fs.statSync(file);
+  const out = path.join(FRAMES_DIR, `${crypto.createHash('sha1').update(`${name}|${st.size}|${st.mtimeMs}`).digest('hex')}.jpg`);
+  if (!fs.existsSync(out)) {
+    const { duration } = await probe(file).catch(() => ({ duration: 0 }));
+    await grabFrame(file, out, duration ? Math.min(duration * 0.1, 30) : 0).catch((err) => { throw new HttpError(422, err.message); });
+  }
+  return sendImage(res, out, 'image/jpeg');
 }
 
 async function createJob(req, res) {
@@ -376,6 +427,8 @@ async function handleApi(req, res, url) {
     openFolder(VIDEOS_DIR);
     return send(res, 200, { ok: true });
   }
+  const fm = pathname.match(/^\/api\/videos\/(.+)\/frame$/);
+  if (method === 'GET' && fm) return videoFrame(res, path.basename(decodeURIComponent(fm[1])));
   const vm = pathname.match(/^\/api\/videos\/(.+)$/);
   if (method === 'DELETE' && vm) {
     const name = path.basename(decodeURIComponent(vm[1]));
@@ -389,7 +442,7 @@ async function handleApi(req, res, url) {
   if (method === 'POST' && pathname === '/api/upload') return handleUpload(req, res);
   if (method === 'POST' && pathname === '/api/jobs') return createJob(req, res);
 
-  const m = pathname.match(/^\/api\/jobs\/([a-f0-9]+)(?:\/(keys|cancel|stop|start|log))?$/);
+  const m = pathname.match(/^\/api\/jobs\/([a-f0-9]+)(?:\/(keys|cancel|stop|start|log|thumbnail))?$/);
   if (m) {
     const job = getJob(m[1]);
     if (!job) throw new HttpError(404, 'Stream not found.');
@@ -399,6 +452,20 @@ async function handleApi(req, res, url) {
       return res.end(readLog(job.id));
     }
     if (method === 'POST' && action === 'keys') return saveKey(req, res, job);
+    if (action === 'thumbnail') {
+      if (method === 'GET') {
+        const file = thumbnailFile(job);
+        if (!file) throw new HttpError(404, 'No thumbnail.');
+        return sendImage(res, file, job.thumbnail.mime);
+      }
+      if (method === 'POST') return saveThumbnail(req, res, job);
+      if (method === 'DELETE') {
+        const file = thumbnailFile(job);
+        if (file) fs.rmSync(file, { force: true });
+        updateJob(job.id, { thumbnail: null });
+        return send(res, 200, { ok: true });
+      }
+    }
     if (method === 'POST' && action === 'cancel') {
       await cancelJob(job.id).catch((err) => { throw new HttpError(409, err.message); });
       return send(res, 200, { ok: true });
@@ -414,6 +481,8 @@ async function handleApi(req, res, url) {
     if (method === 'DELETE' && !action) {
       if (['starting', 'live'].includes(job.status)) throw new HttpError(409, 'Stop the stream before deleting it.');
       if (job.status === 'scheduled') await cancelJob(job.id).catch(() => {});
+      const thumb = thumbnailFile(job);
+      if (thumb) fs.rmSync(thumb, { force: true });
       removeJob(job.id);
       fs.rmSync(logFileFor(job.id), { force: true });
       return send(res, 200, { ok: true });

@@ -175,6 +175,7 @@ function renderVideos() {
   $('#local-folder-hint').hidden = state.hosted;
   $('#disk-hint').textContent = state.disk ? `${fmtSize(state.disk.free)} free on ${state.hosted ? 'the server' : 'this computer'}.` : '';
   $('#logout').hidden = !state.authEnabled;
+  renderThumbPreview();
 }
 
 /* ---------- OBS ---------- */
@@ -222,6 +223,55 @@ $('#obs-disconnect').addEventListener('click', async () => {
   await api('POST', '/api/settings/obs/disconnect').catch((ex) => toast(ex.message, true));
   await refresh(true, true);
 });
+
+/* ---------- thumbnail (schedule form) ---------- */
+const THUMB_MAX = 2 * 1024 * 1024;
+let thumbFile = null;
+const videoFrameUrl = (name) => `/api/videos/${encodeURIComponent(name)}/frame`;
+
+function renderThumbPreview() {
+  const img = $('#thumb-preview');
+  $('#thumb-clear').hidden = !thumbFile;
+  $('#thumb-choose-label').textContent = thumbFile ? 'Change' : 'Choose image';
+  img.closest('.thumb-frame').classList.toggle('is-frame', !thumbFile);
+  if (thumbFile) return; // set by the FileReader below
+  const video = $('#video-select').value;
+  if (!video) { img.hidden = true; img.removeAttribute('src'); return; }
+  const src = videoFrameUrl(video);
+  if (img.getAttribute('src') !== src) { img.hidden = true; img.src = src; }
+}
+$('#thumb-preview').addEventListener('load', (e) => { e.target.hidden = false; });
+$('#thumb-preview').addEventListener('error', (e) => { e.target.hidden = true; });
+$('#video-select').addEventListener('change', renderThumbPreview);
+
+function readThumb(file) {
+  if (!file) return null;
+  if (!['image/jpeg', 'image/png'].includes(file.type)) { toast('Use a JPG or PNG image', true); return null; }
+  if (file.size > THUMB_MAX) { toast('The thumbnail must be under 2 MB (a YouTube limit)', true); return null; }
+  return file;
+}
+$('#thumb-input').addEventListener('change', (e) => {
+  const file = readThumb(e.target.files[0]);
+  e.target.value = '';
+  if (!file) return;
+  thumbFile = file;
+  const reader = new FileReader();
+  reader.onload = () => { $('#thumb-preview').src = reader.result; };
+  reader.readAsDataURL(file);
+  renderThumbPreview();
+});
+$('#thumb-clear').addEventListener('click', () => {
+  thumbFile = null;
+  $('#thumb-preview').removeAttribute('src');
+  renderThumbPreview();
+});
+
+async function uploadThumb(jobId, file) {
+  const res = await fetch(`/api/jobs/${jobId}/thumbnail`, { method: 'POST', headers: { 'x-app': '1', 'content-type': file.type }, body: file });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || 'Thumbnail upload failed');
+  return data;
+}
 
 /* ---------- videos ---------- */
 $('#upload-input').addEventListener('change', (e) => {
@@ -289,6 +339,12 @@ $('#new-job').addEventListener('submit', async (e) => {
     });
     form.title.value = '';
     form.description.value = '';
+    if (thumbFile) {
+      await uploadThumb(job.id, thumbFile).catch((ex) => toast(`Scheduled, but the thumbnail failed: ${ex.message}`, true));
+      thumbFile = null;
+      $('#thumb-preview').removeAttribute('src');
+      renderThumbPreview();
+    }
     toast(`Scheduled for ${formProfile().name}`);
     await refresh(true);
     location.hash = `job-${job.id}`;
@@ -317,6 +373,9 @@ function platformRow(job, p) {
   if (p === 'youtube' && job.youtube?.watchUrl) {
     extra = ` · <a href="${esc(job.youtube.watchUrl)}" target="_blank" rel="noopener">Open on YouTube</a>`;
   }
+  if (p === 'youtube' && job.thumbnail?.youtube === 'set') extra += ' · Thumbnail set';
+  let thumbNote = '';
+  if (p === 'youtube' && job.thumbnail?.youtube === 'error') thumbNote = `<p class="plat-warn">${esc(job.thumbnail.youtubeError)}</p>`;
   let form = '';
   if ((p === 'instagram' || p === 'tiktok') && ['scheduled', 'missed'].includes(job.status)) {
     const k = job.keys?.[p] || {};
@@ -335,7 +394,7 @@ function platformRow(job, p) {
     <div class="plat-name"><span class="pf pf-${p}"></span>${NAMES[p]}</div>
     <div class="plat-body">
       <div class="plat-status">${label ? `<span class="pill ${cls}">${label}</span>` : ''}<span>${esc(ps.message || '')}${extra}</span></div>
-      ${form}
+      ${thumbNote}${form}
     </div>
   </div>`;
 }
@@ -356,17 +415,25 @@ function jobCard(job) {
   const actions = [];
   if (upcoming) actions.push(`<button class="btn small secondary" data-action="start" data-id="${job.id}">Start now</button>`);
   if (job.status === 'scheduled') actions.push(`<button class="btn small ghost" data-action="cancel" data-id="${job.id}">Cancel</button>`);
+  if (upcoming && job.thumbnail) actions.push(`<button class="btn small ghost" data-action="remove-thumb" data-id="${job.id}">Remove thumbnail</button>`);
   if (job.status === 'live') actions.push(`<button class="btn small danger" data-action="stop" data-id="${job.id}">Stop stream</button>`);
   if (!['live', 'starting', 'scheduled'].includes(job.status)) actions.push(`<button class="btn small ghost" data-action="delete" data-id="${job.id}">Delete</button>`);
   const logOpen = openLogs.has(job.id);
   const profile = profileById(job.profileId);
   const start = new Date(job.startAt);
+  const editableThumb = upcoming;
+  const thumbSrc = job.thumbnail ? `/api/jobs/${job.id}/thumbnail?v=${job.thumbnail.updatedAt}` : videoFrameUrl(job.video);
+  const thumb = `<div class="job-thumb${job.thumbnail ? '' : ' is-frame'}">
+      <img src="${esc(thumbSrc)}" alt="" loading="lazy">
+      ${editableThumb ? `<button type="button" class="thumb-edit" data-action="pick-thumb" data-id="${job.id}">${job.thumbnail ? 'Change' : 'Add thumbnail'}</button>` : ''}
+    </div>`;
   return `<article class="job is-${esc(job.status)}" id="job-${job.id}" style="--c:${esc(profile.color)}">
     <div class="job-head">
       <div class="job-when">
         <span class="job-time">${start.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
         <span class="job-day">${start.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</span>
       </div>
+      ${thumb}
       <div class="job-main">
         <p class="job-title">${esc(job.title)}</p>
         <div class="job-meta">${profileTag(profile)}<span>${relative(job.startAt)}</span><span class="job-file" title="${esc(job.video)}">${esc(job.video)}${job.durationSec ? ` · ${fmtDuration(job.durationSec)}` : ''}</span>${job.source === 'obs' ? `<span>OBS: ${esc(job.obsScene)}</span>` : ''}</div>
@@ -433,6 +500,23 @@ async function loadLog(id) {
   pre.dataset.loaded = '1';
 }
 
+// Change a stream's thumbnail from its card. One permanent file input, because the list redraws often.
+let thumbJobId = null;
+const cardThumbInput = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/jpeg,image/png', hidden: true });
+document.body.append(cardThumbInput);
+// Broken previews (e.g. a video FFmpeg can't read) just disappear.
+document.addEventListener('error', (e) => { if (e.target.matches?.('.job-thumb img')) e.target.remove(); }, true);
+cardThumbInput.addEventListener('change', async () => {
+  const file = readThumb(cardThumbInput.files[0]);
+  cardThumbInput.value = '';
+  if (!file || !thumbJobId) return;
+  try {
+    const { thumbnail } = await uploadThumb(thumbJobId, file);
+    toast(thumbnail?.youtube === 'error' ? thumbnail.youtubeError : thumbnail?.youtube === 'set' ? 'Thumbnail updated on YouTube' : 'Thumbnail saved', thumbnail?.youtube === 'error');
+    await refresh(true);
+  } catch (ex) { toast(ex.message, true); }
+});
+
 document.addEventListener('submit', async (e) => {
   const form = e.target.closest('.key-form');
   if (!form) return;
@@ -466,6 +550,15 @@ document.addEventListener('click', async (e) => {
       openKeyForms.add(`${id}:${btn.dataset.platform}`);
       renderJobs(true);
       return document.querySelector(`#job-${id} .key-form input[name="key"]`)?.focus();
+    }
+    if (action === 'pick-thumb') {
+      thumbJobId = id;
+      return cardThumbInput.click();
+    }
+    if (action === 'remove-thumb') {
+      await api('DELETE', `/api/jobs/${id}/thumbnail`);
+      toast(job.thumbnail?.youtube === 'set' ? 'Thumbnail removed here. YouTube keeps the one it already has.' : 'Thumbnail removed');
+      return refresh(true);
     }
     if (action === 'start' && !confirm(`Start “${job.title}” now?`)) return;
     if (action === 'cancel' && !confirm(`Cancel “${job.title}”? The YouTube broadcast will be removed too.`)) return;

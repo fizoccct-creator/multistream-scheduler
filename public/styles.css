@@ -214,7 +214,7 @@ input[type="checkbox"] { accent-color: var(--ink); }
 .job.flash { animation: flash 1.6s ease-out; }
 @keyframes flash { from { box-shadow: 0 0 0 3px color-mix(in srgb, var(--focus) 45%, transparent); } to { box-shadow: 0 0 0 3px transparent; } }
 
-.job-head { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 16px; align-items: start; padding: 16px 18px 14px 20px; }
+.job-head { display: grid; grid-template-columns: 92px 112px minmax(0, 1fr) auto; gap: 16px; align-items: start; padding: 16px 18px 14px 20px; }
 .job-when { display: flex; flex-direction: column; gap: 1px; }
 .job-time { font-size: 19px; font-weight: 650; letter-spacing: -0.02em; line-height: 1.15; }
 .job-day { font-size: 12px; color: var(--muted); }
@@ -224,9 +224,9 @@ input[type="checkbox"] { accent-color: var(--ink); }
 .job-file { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .job-head > .pill { margin-top: 3px; }
 
-.job-live { padding: 0 18px 14px 128px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); }
+.job-live { padding: 0 18px 14px 256px; display: flex; flex-direction: column; gap: 6px; font-size: 12.5px; color: var(--muted); }
 .job-live .progress > div { background: var(--live); }
-.job-error { margin: 0 18px 14px 128px; }
+.job-error { margin: 0 18px 14px 256px; }
 
 .plats { border-top: 1px solid var(--line); }
 .plat { padding: 10px 18px 10px 20px; display: grid; grid-template-columns: 92px minmax(0, 1fr); gap: 4px 16px; align-items: start; }
@@ -242,6 +242,27 @@ input[type="checkbox"] { accent-color: var(--ink); }
 .job-foot { border-top: 1px solid var(--line); padding: 8px 12px 8px 20px; display: flex; gap: 4px; flex-wrap: wrap; align-items: center; }
 .job-foot .spacer { flex: 1; }
 pre.log { margin: 0; border-top: 1px solid var(--line); background: var(--sunken); padding: 12px 20px; font: 11.5px/1.55 var(--mono); max-height: 260px; overflow: auto; white-space: pre-wrap; word-break: break-all; }
+
+/* Thumbnails */
+.thumb-pick { display: flex; gap: 12px; align-items: flex-start; }
+.thumb-frame, .job-thumb {
+  position: relative; flex: none; aspect-ratio: 16 / 9; border-radius: 6px; overflow: hidden;
+  background: var(--sunken); border: 1px solid var(--line);
+}
+.thumb-frame { width: 128px; }
+.thumb-frame img, .job-thumb img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; display: block; }
+.thumb-frame.is-frame img, .job-thumb.is-frame img { filter: saturate(.7); opacity: .85; }
+.thumb-side { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.job-thumb { width: 112px; }
+.thumb-edit {
+  position: absolute; inset: auto 4px 4px 4px; font: inherit; font-size: 11px; font-weight: 650; text-align: center;
+  background: rgb(0 0 0 / .62); color: #fff; border: 0; border-radius: 4px; padding: 3px 4px; cursor: pointer;
+  opacity: 0; transition: opacity .12s;
+}
+.job-thumb:hover .thumb-edit, .thumb-edit:focus-visible, .job-thumb.is-frame .thumb-edit { opacity: 1; }
+.thumb-edit:focus-visible { outline: 2px solid var(--focus); }
+@media (hover: none) { .thumb-edit { opacity: 1; } }
+.plat-warn { color: var(--warn); }
 
 /* ---------- Profiles (shared bits) ---------- */
 .tag i, .chip i, .ptab i, .profile-seg i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
@@ -331,11 +352,12 @@ pre.log { margin: 0; border-top: 1px solid var(--line); background: var(--sunken
   .conn-side { flex-direction: row; align-items: center; justify-content: space-between; }
   .profile-name { padding: 14px 16px; }
   .set-body { padding: 16px; }
-  .job-head { grid-template-columns: minmax(0, 1fr) auto; padding: 14px 14px 12px 18px; gap: 6px 12px; }
-  .job-when { grid-column: 1; grid-row: 1; flex-direction: row; align-items: baseline; gap: 8px; }
+  .job-head { grid-template-columns: 96px minmax(0, 1fr) auto; padding: 14px 14px 12px 18px; gap: 8px 12px; }
+  .job-when { grid-column: 1 / 3; grid-row: 1; flex-direction: row; align-items: baseline; gap: 8px; }
   .job-time { font-size: 16px; }
-  .job-head > .pill { grid-row: 1; grid-column: 2; margin-top: 0; }
-  .job-main { grid-column: 1 / -1; grid-row: 2; }
+  .job-head > .pill { grid-row: 1; grid-column: 3; margin-top: 0; }
+  .job-thumb { grid-column: 1; grid-row: 2; width: 96px; }
+  .job-main { grid-column: 2 / -1; grid-row: 2; }
   .job-live { padding: 0 14px 12px 18px; }
   .job-error { margin: 0 14px 12px 18px; }
   .plat { grid-template-columns: 1fr; padding: 10px 14px 10px 18px; }

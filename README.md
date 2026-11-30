@@ -215,7 +215,7 @@ A scheduled stream can play **inside one of your OBS scenes**, so your logos, lo
 ## Using the app
 
 1. **Upload** a video, or pick one you uploaded before.
-2. Enter a title, pick a start time and the platforms, choose **Send with** (video file or OBS scene), then click **Schedule stream**.
+2. Enter a title, optionally add a **thumbnail**, pick a start time and the platforms, choose **Send with** (video file or OBS scene), then click **Schedule stream**.
 3. Paste the Instagram and TikTok keys when you're reminded.
 4. At the start time the stream goes out to every platform at once. You'll see progress, and you can **Stop stream** at any point.
 
@@ -225,7 +225,9 @@ Other buttons:
 - **Show log**: see exactly what happened. Stream keys are hidden in the log.
 - **Delete selected video**: frees up disk space.
 
-If one platform drops out mid-stream, the others keep going, and that platform is marked **Problem**.
+If one platform drops out or slows down mid-stream, the others keep going: each platform has its own small buffer, and a platform that disconnects is reconnected automatically. If the whole stream stops moving for 30 seconds (for example, the internet goes down), the app ends it and marks it **Failed** instead of leaving it stuck on Live. While a stream runs, the Mac is kept awake even when you run `node server.js` without the desktop app.
+
+**Thumbnails.** Add a JPG or PNG (under 2 MB, ideally 1280×720) when you schedule, or later with **Add thumbnail / Change** on the stream's card. It's set on the YouTube broadcast. YouTube only allows custom thumbnails on verified channels (verify at <https://www.youtube.com/verify>). Facebook and Instagram don't accept a thumbnail for live videos through their API. Without a thumbnail, the card shows a frame from the video.
 
 ## Good to know
 
@@ -234,7 +236,7 @@ If one platform drops out mid-stream, the others keep going, and that platform i
   - Mac: `~/Library/Application Support/Multistream Scheduler`
   - Cloud server: `/var/lib/multistream`
 
-  Settings and tokens are in `data/config.json`, the schedule in `data/jobs.json`, logs in `data/logs/`, and videos in `videos/`. On desktop, the tray or menu bar icon has **Open videos folder**. Instagram and TikTok keys are deleted after each stream.
+  Settings and tokens are in `data/config.json`, the schedule in `data/jobs.json`, logs in `data/logs/`, thumbnails in `data/thumbnails/`, and videos in `videos/`. On desktop, the tray or menu bar icon has **Open videos folder**. Instagram and TikTok keys are deleted after each stream.
 - **Video format (video-file mode).** Any common video file works. The app sends 30 fps H.264 video and AAC audio, with the longer side capped at 1920 px. Vertical videos stay vertical. If a video has no sound, silent audio is added because some platforms require it.
 - **"Live" pre-recorded content.** Platforms may limit or flag pre-recorded videos shown as live. Check each platform's rules, and say it's a replay in the title or description if you're unsure.
 - **If the app or OBS wasn't running at the start time**, the stream is marked **Missed** (app off for 30+ minutes) or **Failed** (OBS closed). You can click **Start now** on a missed stream.
@@ -258,6 +260,7 @@ If one platform drops out mid-stream, the others keep going, and that platform i
 | Facebook error about permissions | Generate the token again with all four permissions listed in section 4. |
 | Facebook: "version is no longer supported" | Change `v24.0` near the top of `lib/facebook.js` to a newer version. |
 | Instagram or TikTok shows **Problem** | The key probably expired or was used already. Get a fresh one next time. |
+| YouTube: "did not allow a custom thumbnail" | Verify the channel at <https://www.youtube.com/verify>, then use **Change** on the stream's thumbnail. |
 | Stream stutters | Lower the bitrate (in Settings, or in OBS for OBS mode), or stream to fewer platforms. |
 | Cloud: the site doesn't load | Check ports 80 and 443 are open (Option B, step a) and DuckDNS points to the right IP. Then run `sudo systemctl status multistream caddy`. |
 
