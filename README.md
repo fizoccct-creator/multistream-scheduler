@@ -91,17 +91,10 @@ You need three things: a server, a web address, and this code on the server.
 Sign in at <https://www.duckdns.org>, create a subdomain (for example `mystreams`), and set its IP to your server's public IP. Your address is then `mystreams.duckdns.org`.
 
 ### c) Install on the server
-Connect with `ssh -i path/to/your-key ubuntu@YOUR.SERVER.IP`. The repository is private, so sign in to GitHub on the server first:
+Connect with `ssh -i path/to/your-key ubuntu@YOUR.SERVER.IP`, then:
 
 ```bash
-sudo apt-get update && sudo apt-get install -y gh
-gh auth login
-```
-
-Choose **GitHub.com → HTTPS → Login with a web browser**, then enter the code shown at <https://github.com/login/device> on your phone or computer. Then:
-
-```bash
-gh repo clone fizoccct-creator/multistream-scheduler
+git clone https://github.com/fizoccct-creator/multistream-scheduler.git
 cd multistream-scheduler
 sudo bash deploy/setup.sh
 ```
@@ -232,6 +225,8 @@ Other buttons:
 - **Cancel**: cancel an upcoming stream. This also removes its YouTube broadcast.
 - **Show log**: see exactly what happened. Stream keys are hidden in the log.
 - **Delete selected video**: frees up disk space.
+
+**Repeat Monday to Friday.** Set **Repeat → Mon–Fri**, pick the first date and time and the **Until** date, then choose a video (and optionally a title) for each date. Untick any date to skip it. **Fill videos in name order** assigns your uploaded videos to the dates in order. All videos must be uploaded first. Each date becomes its own stream, so you can change a thumbnail or cancel a single day; **Cancel series** cancels everything left. For a series, each YouTube broadcast is created the day before its stream. Schedule one series per profile, at different times.
 
 If one platform drops out or slows down mid-stream, the others keep going: each platform has its own small buffer, and a platform that disconnects is reconnected automatically. If the whole stream stops moving for 30 seconds (for example, the internet goes down), the app ends it and marks it **Failed** instead of leaving it stuck on Live. While a stream runs, the Mac is kept awake even when you run `node server.js` without the desktop app.
 

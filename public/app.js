@@ -176,6 +176,7 @@ function renderVideos() {
   $('#disk-hint').textContent = state.disk ? `${fmtSize(state.disk.free)} free on ${state.hosted ? 'the server' : 'this computer'}.` : '';
   $('#logout').hidden = !state.authEnabled;
   renderThumbPreview();
+  renderSeries();
 }
 
 /* ---------- OBS ---------- */
@@ -273,6 +274,96 @@ async function uploadThumb(jobId, file) {
   return data;
 }
 
+/* ---------- repeat Monday to Friday ---------- */
+const series = new Map(); // 'YYYY-MM-DD' -> { on, video, title }
+const newJobForm = $('#new-job');
+const isSeries = () => newJobForm.repeat.value === 'weekdays';
+const dayKey = (d) => toLocalInput(d).slice(0, 10);
+
+// Every Monday–Friday from the chosen start to the "until" date, at the chosen time.
+function seriesDates() {
+  const first = new Date(newJobForm.startAt.value);
+  const until = new Date(`${newJobForm.until.value}T23:59`);
+  if (Number.isNaN(first.getTime()) || Number.isNaN(until.getTime())) return [];
+  const dates = [];
+  for (let i = 0; i < 200 && dates.length < 60; i++) {
+    const d = new Date(first.getFullYear(), first.getMonth(), first.getDate() + i, first.getHours(), first.getMinutes());
+    if (d > until) break;
+    if (d.getDay() === 0 || d.getDay() === 6 || d.getTime() < Date.now()) continue;
+    dates.push(d);
+  }
+  return dates;
+}
+
+const seriesRow = (key) => {
+  if (!series.has(key)) series.set(key, { on: true, video: '', title: '' });
+  return series.get(key);
+};
+const chosenDates = () => seriesDates().filter((d) => seriesRow(dayKey(d)).on);
+
+function renderSeries() {
+  const on = isSeries();
+  $('#series-field').hidden = !on;
+  $('#start-label').textContent = on ? 'First date and time' : 'Start time';
+  $('#video-select').required = !on;
+  if (!on) {
+    $('#schedule-btn').textContent = 'Schedule stream';
+    return;
+  }
+  const startDay = newJobForm.startAt.value.slice(0, 10);
+  // Default "until" to the end of the year, also when it is left over from an earlier, shorter series.
+  if (startDay && (!newJobForm.until.value || newJobForm.until.value < startDay)) newJobForm.until.value = `${startDay.slice(0, 4)}-12-31`;
+  const names = state?.videos.map((v) => v.name) || [];
+  const dates = seriesDates();
+  const options = (selected) => `<option value="">Pick a video</option>${names.map((n) => `<option value="${esc(n)}" ${n === selected ? 'selected' : ''}>${esc(n)}</option>`).join('')}`;
+  const html = dates.map((d) => {
+    const key = dayKey(d);
+    const row = seriesRow(key);
+    const label = d.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+    return `<div class="series-row${row.on ? '' : ' off'}" data-day="${key}">
+      <label><input type="checkbox" data-series="on" ${row.on ? 'checked' : ''}><b>${label}</b></label>
+      <select data-series="video" aria-label="Video for ${label}">${options(row.video)}</select>
+      <input data-series="title" maxlength="100" placeholder="Title (optional)" aria-label="Title for ${label}" value="${esc(row.title)}">
+    </div>`;
+  }).join('') || '<p class="hint">No weekdays in that range.</p>';
+  const box = $('#series-list');
+  const signature = JSON.stringify([dates.map(dayKey), names]);
+  if (box.dataset.signature !== signature) {
+    box.innerHTML = html;
+    box.dataset.signature = signature;
+  }
+  updateSeriesCount();
+}
+
+function updateSeriesCount() {
+  const n = chosenDates().length;
+  $('#series-count').textContent = `${n} stream${n === 1 ? '' : 's'}`;
+  $('#schedule-btn').textContent = n ? `Schedule ${n} stream${n === 1 ? '' : 's'}` : 'Schedule streams';
+}
+
+for (const r of document.querySelectorAll('input[name="repeat"]')) r.addEventListener('change', renderSeries);
+newJobForm.startAt.addEventListener('change', renderSeries);
+newJobForm.until.addEventListener('change', renderSeries);
+$('#series-list').addEventListener('input', (e) => {
+  $('#form-error').hidden = true;
+  const rowEl = e.target.closest('.series-row');
+  const field = e.target.dataset.series;
+  if (!rowEl || !field) return;
+  const row = seriesRow(rowEl.dataset.day);
+  row[field] = field === 'on' ? e.target.checked : e.target.value;
+  rowEl.classList.toggle('off', !row.on);
+  updateSeriesCount();
+});
+$('#series-fill').addEventListener('click', () => {
+  const names = [...(state?.videos || [])].map((v) => v.name).sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+  const dates = chosenDates();
+  if (!names.length) return toast('Upload your videos first', true);
+  dates.forEach((d, i) => { seriesRow(dayKey(d)).video = names[i] || ''; });
+  $('#series-list').dataset.signature = '';
+  renderSeries();
+  if (names.length < dates.length) toast(`${names.length} videos for ${dates.length} dates: the rest are still empty`, true);
+});
+
 /* ---------- videos ---------- */
 $('#upload-input').addEventListener('change', (e) => {
   const file = e.target.files[0];
@@ -323,37 +414,60 @@ $('#new-job').addEventListener('submit', async (e) => {
   const err = $('#form-error');
   err.hidden = true;
   const platforms = Object.fromEntries([...form.querySelectorAll('#platform-picks input')].map((i) => [i.value, i.checked]));
-  const button = form.querySelector('button[type="submit"]');
+  const button = $('#schedule-btn');
+  const shared = {
+    profileId: formProfileId,
+    description: form.description.value,
+    platforms,
+    source: form.source.value,
+    obsScene: form.obsScene.value,
+  };
+  let items = null;
+  if (isSeries()) {
+    const dates = chosenDates();
+    items = dates.map((d) => {
+      const row = seriesRow(dayKey(d));
+      return { startAt: d.toISOString(), video: row.video, title: row.title.trim() || form.title.value };
+    });
+    const missing = dates.filter((d) => !seriesRow(dayKey(d)).video).length;
+    const fail = !items.length ? 'Tick at least one date.' : missing ? `Pick a video for ${missing} more date${missing === 1 ? '' : 's'}, or untick them.` : '';
+    if (fail) {
+      err.textContent = fail;
+      err.hidden = false;
+      return;
+    }
+  }
   button.disabled = true;
   button.textContent = 'Scheduling…';
   try {
-    const job = await api('POST', '/api/jobs', {
-      profileId: formProfileId,
-      title: form.title.value,
-      description: form.description.value,
-      video: form.video.value,
-      startAt: new Date(form.startAt.value).toISOString(),
-      platforms,
-      source: form.source.value,
-      obsScene: form.obsScene.value,
-    });
+    const created = items
+      ? (await api('POST', '/api/jobs/series', { ...shared, items })).jobs
+      : [await api('POST', '/api/jobs', { ...shared, title: form.title.value, video: form.video.value, startAt: new Date(form.startAt.value).toISOString() })];
     form.title.value = '';
     form.description.value = '';
     if (thumbFile) {
-      await uploadThumb(job.id, thumbFile).catch((ex) => toast(`Scheduled, but the thumbnail failed: ${ex.message}`, true));
+      for (const job of created) {
+        await uploadThumb(job.id, thumbFile).catch((ex) => toast(`Scheduled, but a thumbnail failed: ${ex.message}`, true));
+      }
       thumbFile = null;
       $('#thumb-preview').removeAttribute('src');
       renderThumbPreview();
     }
-    toast(`Scheduled for ${formProfile().name}`);
+    if (items) {
+      series.clear();
+      $('#series-list').dataset.signature = '';
+      form.querySelector('input[name="repeat"][value="once"]').checked = true;
+    }
+    toast(created.length === 1 ? `Scheduled for ${formProfile().name}` : `Scheduled ${created.length} streams for ${formProfile().name}`);
     await refresh(true);
-    location.hash = `job-${job.id}`;
+    location.hash = `job-${created[0].id}`;
   } catch (ex) {
     err.textContent = ex.message;
     err.hidden = false;
   } finally {
     button.disabled = false;
     button.textContent = 'Schedule stream';
+    renderSeries();
   }
 });
 
@@ -415,6 +529,7 @@ function jobCard(job) {
   const actions = [];
   if (upcoming) actions.push(`<button class="btn small secondary" data-action="start" data-id="${job.id}">Start now</button>`);
   if (job.status === 'scheduled') actions.push(`<button class="btn small ghost" data-action="cancel" data-id="${job.id}">Cancel</button>`);
+  if (upcoming && job.seriesId) actions.push(`<button class="btn small ghost" data-action="cancel-series" data-id="${job.id}">Cancel series</button>`);
   if (upcoming && job.thumbnail) actions.push(`<button class="btn small ghost" data-action="remove-thumb" data-id="${job.id}">Remove thumbnail</button>`);
   if (job.status === 'live') actions.push(`<button class="btn small danger" data-action="stop" data-id="${job.id}">Stop stream</button>`);
   if (!['live', 'starting', 'scheduled'].includes(job.status)) actions.push(`<button class="btn small ghost" data-action="delete" data-id="${job.id}">Delete</button>`);
@@ -436,7 +551,7 @@ function jobCard(job) {
       ${thumb}
       <div class="job-main">
         <p class="job-title">${esc(job.title)}</p>
-        <div class="job-meta">${profileTag(profile)}<span>${relative(job.startAt)}</span><span class="job-file" title="${esc(job.video)}">${esc(job.video)}${job.durationSec ? ` · ${fmtDuration(job.durationSec)}` : ''}</span>${job.source === 'obs' ? `<span>OBS: ${esc(job.obsScene)}</span>` : ''}</div>
+        <div class="job-meta">${profileTag(profile)}<span>${relative(job.startAt)}</span><span class="job-file" title="${esc(job.video)}">${esc(job.video)}${job.durationSec ? ` · ${fmtDuration(job.durationSec)}` : ''}</span>${job.source === 'obs' ? `<span>OBS: ${esc(job.obsScene)}</span>` : ''}${job.seriesId ? '<span>Mon–Fri series</span>' : ''}</div>
       </div>
       <span class="pill ${cls}">${label}</span>
     </div>
@@ -550,6 +665,13 @@ document.addEventListener('click', async (e) => {
       openKeyForms.add(`${id}:${btn.dataset.platform}`);
       renderJobs(true);
       return document.querySelector(`#job-${id} .key-form input[name="key"]`)?.focus();
+    }
+    if (action === 'cancel-series') {
+      const left = state.jobs.filter((j) => j.seriesId === job.seriesId && ['scheduled', 'missed'].includes(j.status)).length;
+      if (!confirm(`Cancel all ${left} upcoming streams in this series? Their YouTube broadcasts are removed too.`)) return;
+      const result = await api('POST', `/api/series/${job.seriesId}/cancel`);
+      toast(`Canceled ${result.canceled} streams`);
+      return refresh(true);
     }
     if (action === 'pick-thumb') {
       thumbJobId = id;

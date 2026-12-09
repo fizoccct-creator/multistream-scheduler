@@ -264,6 +264,20 @@ pre.log { margin: 0; border-top: 1px solid var(--line); background: var(--sunken
 @media (hover: none) { .thumb-edit { opacity: 1; } }
 .plat-warn { color: var(--warn); }
 
+/* Weekday series */
+.series-tools { display: flex; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+.series-list { display: flex; flex-direction: column; max-height: 340px; overflow-y: auto; border: 1px solid var(--line-strong); border-radius: 8px; }
+.series-list > .hint { padding: 10px 12px; }
+.series-row { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 6px 8px; padding: 8px 10px; align-items: center; }
+.series-row + .series-row { border-top: 1px solid var(--line); }
+.series-row label { display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 12.5px; }
+.series-row label b { font-weight: 600; white-space: nowrap; }
+.series-row input[type="checkbox"] { width: 15px; height: 15px; min-height: 0; margin: 0; flex: none; }
+.series-row select, .series-row > input { min-height: 30px; padding: 3px 8px; font-size: 12.5px; }
+.series-row > input { grid-column: 2; }
+.series-row.off { opacity: .55; }
+.series-row.off select, .series-row.off > input { visibility: hidden; }
+
 /* ---------- Profiles (shared bits) ---------- */
 .tag i, .chip i, .ptab i, .profile-seg i { display: inline-block; width: 7px; height: 7px; border-radius: 50%; background: var(--c); flex: none; }
 .profile-seg { grid-auto-flow: column; grid-auto-columns: 1fr; grid-template-columns: none; }

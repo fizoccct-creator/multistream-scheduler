@@ -18,7 +18,7 @@ import * as obs from './lib/obs.js';
 import { probe, getProgress, stopAll, grabFrame } from './lib/streamer.js';
 import {
   startScheduler, prepareYouTube, startJob, stopJob, cancelJob, readLog, logFileFor, log,
-  PLATFORMS, MANUAL_PLATFORMS, keyFor, findOverlap, applyThumbnail, thumbnailFile,
+  PLATFORMS, MANUAL_PLATFORMS, keyFor, findOverlap, applyThumbnail, thumbnailFile, YOUTUBE_LEAD_MS,
 } from './lib/scheduler.js';
 
 const PORT = Number(process.env.PORT) || 3030;
@@ -203,17 +203,8 @@ async function videoFrame(res, name) {
   return sendImage(res, out, 'image/jpeg');
 }
 
-async function createJob(req, res) {
-  const b = await readJson(req);
-  const title = String(b.title || '').trim();
-  if (!title) throw new HttpError(400, 'Give the stream a title.');
-  const video = path.basename(String(b.video || ''));
-  const file = path.join(VIDEOS_DIR, video);
-  if (!video || !fs.existsSync(file)) throw new HttpError(400, 'Pick a video.');
-  const start = Date.parse(b.startAt);
-  if (Number.isNaN(start)) throw new HttpError(400, 'Pick a start time.');
-  if (start < Date.now() - 60000) throw new HttpError(400, 'That start time has already passed.');
-
+// Settings shared by one stream and by every date in a series.
+function readStreamSettings(b) {
   const profile = getProfile(String(b.profileId || ''));
   if (!profile) throw new HttpError(400, 'Pick a profile.');
   const platforms = {};
@@ -223,27 +214,45 @@ async function createJob(req, res) {
   if (platforms.youtube && !youtube.isConnected(profile)) throw new HttpError(400, `Connect ${profile.name}'s YouTube in Settings first, or untick it.`);
   if (platforms.facebook && !facebook.isConnected(profile)) throw new HttpError(400, `Connect ${profile.name}'s Facebook Page in Settings first, or untick it.`);
 
-  const info = await probe(file).catch((err) => { throw new HttpError(400, err.message); });
-  if (!info.hasVideo) throw new HttpError(400, 'That file has no video track.');
-
-  const clash = findOverlap({ startAt: new Date(start).toISOString(), durationSec: info.duration });
-  if (clash) {
-    const when = new Date(clash.startAt).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
-    throw new HttpError(409, `This overlaps “${clash.title}” (${profileFor(clash).name}, ${when}). Streams can't run at the same time; pick another time.`);
-  }
-
   const source = b.source === 'obs' ? 'obs' : 'file';
   const obsScene = String(b.obsScene || '').trim();
   if (source === 'obs') {
     if (HOSTED) throw new HttpError(400, 'OBS mode only works when the app runs on the same computer as OBS.');
     if (!obs.isConfigured()) throw new HttpError(400, 'Connect OBS in Settings first.');
     if (!obsScene) throw new HttpError(400, 'Pick the OBS scene to play the video in.');
-    updateConfig('obs', { lastScene: obsScene });
-    updateProfile(profile.id, { obsScene }); // remember this profile's scene for next time
   }
+  return { profile, platforms, source, obsScene, description: String(b.description || '').trim() };
+}
 
+const whenText = (t) => new Date(t).toLocaleString([], { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' });
+
+// Checks one date's title, video and time, including clashes with streams already scheduled.
+async function readSlot(item, probed) {
+  const title = String(item.title || '').trim();
+  if (!title) throw new HttpError(400, 'Give the stream a title.');
+  const video = path.basename(String(item.video || ''));
+  const file = path.join(VIDEOS_DIR, video);
+  if (!video || !fs.existsSync(file)) throw new HttpError(400, 'Pick a video.');
+  const start = Date.parse(item.startAt);
+  if (Number.isNaN(start)) throw new HttpError(400, 'Pick a start time.');
+  if (start < Date.now() - 60000) throw new HttpError(400, 'That start time has already passed.');
+
+  if (!probed.has(video)) probed.set(video, await probe(file).catch((err) => { throw new HttpError(400, err.message); }));
+  const info = probed.get(video);
+  if (!info.hasVideo) throw new HttpError(400, 'That file has no video track.');
+
+  const startAt = new Date(start).toISOString();
+  const clash = findOverlap({ startAt, durationSec: info.duration });
+  if (clash) {
+    throw new HttpError(409, `This overlaps “${clash.title}” (${profileFor(clash).name}, ${whenText(clash.startAt)}). Streams can't run at the same time; pick another time.`);
+  }
+  return { title, video, startAt, durationSec: info.duration };
+}
+
+function newStream(settings, slot, extra = {}) {
+  const { profile, platforms, source, obsScene, description } = settings;
   const platformStatus = {};
-  if (platforms.youtube) platformStatus.youtube = { state: 'pending', message: 'Creating the YouTube broadcast…' };
+  if (platforms.youtube) platformStatus.youtube = { state: 'pending', message: extra.deferYouTube ? 'The YouTube broadcast is created the day before.' : 'Creating the YouTube broadcast…' };
   if (platforms.facebook) platformStatus.facebook = { state: 'ready', message: 'Goes live by itself at the start time.' };
   const savedIg = profile.instagram.url && profile.instagram.key;
   if (platforms.instagram) {
@@ -256,23 +265,69 @@ async function createJob(req, res) {
   const job = addJob({
     id: newId(),
     profileId: profile.id,
-    title,
-    description: String(b.description || '').trim(),
-    video,
-    durationSec: info.duration,
+    ...slot,
+    description,
     source,
     obsScene: source === 'obs' ? obsScene : undefined,
-    startAt: new Date(start).toISOString(),
     platforms,
     platformStatus,
     keys: {},
     status: 'scheduled',
     reminded: false,
     createdAt: new Date().toISOString(),
+    ...extra,
   });
-  log(job.id, `Scheduled for ${profile.name} at ${new Date(start).toLocaleString()} with ${video}.`);
-  if (platforms.youtube) await prepareYouTube(job.id);
+  log(job.id, `Scheduled for ${profile.name} at ${new Date(slot.startAt).toLocaleString()} with ${slot.video}.`);
+  return job;
+}
+
+function rememberScene({ profile, source, obsScene }) {
+  if (source !== 'obs') return;
+  updateConfig('obs', { lastScene: obsScene });
+  updateProfile(profile.id, { obsScene }); // remember this profile's scene for next time
+}
+
+async function createJob(req, res) {
+  const b = await readJson(req);
+  const settings = readStreamSettings(b);
+  const slot = await readSlot(b, new Map());
+  rememberScene(settings);
+  const job = newStream(settings, slot);
+  if (job.platforms.youtube) await prepareYouTube(job.id);
   send(res, 201, publicJob(getJob(job.id)));
+}
+
+// Several dates at once (e.g. every weekday). Every date is checked before any is saved.
+const SERIES_MAX = 60;
+async function createSeries(req, res) {
+  const b = await readJson(req);
+  const items = Array.isArray(b.items) ? b.items : [];
+  if (!items.length) throw new HttpError(400, 'Tick at least one date.');
+  if (items.length > SERIES_MAX) throw new HttpError(400, `Schedule at most ${SERIES_MAX} dates at once.`);
+  const settings = readStreamSettings(b);
+  const probed = new Map();
+  const slots = [];
+  for (const item of items) {
+    const label = Number.isNaN(Date.parse(item.startAt)) ? 'One date' : whenText(item.startAt);
+    const slot = await readSlot(item, probed).catch((err) => { throw new HttpError(err.status || 400, `${label}: ${err.message}`); });
+    const start = Date.parse(slot.startAt);
+    const end = start + slot.durationSec * 1000;
+    const other = slots.find((s) => start < Date.parse(s.startAt) + s.durationSec * 1000 + 120000 && Date.parse(s.startAt) < end + 120000);
+    if (other) throw new HttpError(409, `${label} overlaps ${whenText(other.startAt)} in this same list.`);
+    slots.push(slot);
+  }
+  rememberScene(settings);
+  const seriesId = newId();
+  const jobs = slots.map((slot) => newStream(settings, slot, { seriesId, deferYouTube: settings.platforms.youtube }));
+  // YouTube broadcasts are created the day before by the scheduler, so a long series
+  // doesn't use up the daily YouTube limit in one go. Ones starting soon are created now.
+  for (const job of jobs) {
+    if (job.platforms.youtube && Date.parse(job.startAt) - Date.now() <= YOUTUBE_LEAD_MS) {
+      updateJob(job.id, { deferYouTube: false });
+      await prepareYouTube(job.id);
+    }
+  }
+  send(res, 201, { seriesId, jobs: jobs.map((j) => publicJob(getJob(j.id))) });
 }
 
 async function saveKey(req, res, job) {
@@ -441,6 +496,14 @@ async function handleApi(req, res, url) {
   }
   if (method === 'POST' && pathname === '/api/upload') return handleUpload(req, res);
   if (method === 'POST' && pathname === '/api/jobs') return createJob(req, res);
+  if (method === 'POST' && pathname === '/api/jobs/series') return createSeries(req, res);
+  const sm = pathname.match(/^\/api\/series\/([a-f0-9]+)\/cancel$/);
+  if (method === 'POST' && sm) {
+    const upcoming = listJobs().filter((j) => j.seriesId === sm[1] && ['scheduled', 'missed'].includes(j.status));
+    if (!upcoming.length) throw new HttpError(404, 'Nothing left to cancel in this series.');
+    for (const j of upcoming) await cancelJob(j.id).catch((err) => log(j.id, `Cancel failed: ${err.message}`));
+    return send(res, 200, { ok: true, canceled: upcoming.length });
+  }
 
   const m = pathname.match(/^\/api\/jobs\/([a-f0-9]+)(?:\/(keys|cancel|stop|start|log|thumbnail))?$/);
   if (m) {

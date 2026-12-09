@@ -90,9 +90,30 @@
           </fieldset>
 
           <label class="field">
-            <span class="label">Start time</span>
+            <span class="label" id="start-label">Start time</span>
             <input type="datetime-local" name="startAt" required>
           </label>
+
+          <fieldset class="field">
+            <legend class="label">Repeat</legend>
+            <div class="seg" role="radiogroup">
+              <label><input type="radio" name="repeat" value="once" checked><span>Once</span></label>
+              <label><input type="radio" name="repeat" value="weekdays"><span>Mon–Fri</span></label>
+            </div>
+          </fieldset>
+
+          <div class="field" id="series-field" hidden>
+            <label class="field inline">
+              <span class="label">Until</span>
+              <input type="date" name="until">
+            </label>
+            <div class="series-tools hint">
+              <span id="series-count"></span>
+              <button type="button" class="link" id="series-fill">Fill videos in name order</button>
+            </div>
+            <div id="series-list" class="series-list"></div>
+            <p class="hint">Untick a date to skip it. Leave a title empty to use the title above.</p>
+          </div>
 
           <fieldset class="field">
             <legend class="label">Go live on</legend>
@@ -100,7 +121,7 @@
           </fieldset>
 
           <p id="form-error" class="error" hidden></p>
-          <button class="btn primary wide" type="submit">Schedule stream</button>
+          <button class="btn primary wide" type="submit" id="schedule-btn">Schedule stream</button>
           <p class="hint center">Streams can't overlap, even across profiles.</p>
         </form>
 
